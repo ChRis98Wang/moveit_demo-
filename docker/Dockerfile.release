@@ -1,0 +1,62 @@
+# ---------------------------------------
+# Release image: copy code and build inside image
+# ---------------------------------------
+FROM osrf/ros:humble-desktop
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    TZ=Etc/UTC \
+    ROS_DISTRO=humble \
+    LANG=C.UTF-8
+
+# 1) Base tools + MoveIt + msgs (no pip/setuptools upgrade here)
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    bash-completion \
+    python3-pip python3-colcon-common-extensions \
+    git vim nano less wget curl \
+    build-essential \
+    ros-humble-moveit \
+    ros-humble-moveit-resources-panda-moveit-config \
+    ros-humble-control-msgs \
+    ros-humble-shape-msgs \
+    ros-humble-moveit-msgs \
+    python3-numpy ca-certificates \
+ && rm -rf /var/lib/apt/lists/*
+
+
+
+# 2) Copy the whole project (build context must be the 'challenge/' folder)
+WORKDIR /root/challenge
+COPY . /root/challenge
+WORKDIR /root/challenge
+COPY . /root/challenge
+
+# 让 Python 能直接找到 third_party 里的模块
+ENV PYTHONPATH=/root/challenge/third_party:$PYTHONPATH
+
+# 3) OPTIONAL: fetch pymoveit2 if src/pymoveit2 is missing (online fallback)
+#    - If you already zipped src/pymoveit2 with your project, this step is a no-op.
+#    - If you didn't include it, we clone the Humble branch (requires Internet).
+ARG FETCH_PYMOVEIT2=1
+RUN if [ "${FETCH_PYMOVEIT2}" = "1" ] && [ ! -d "/root/challenge/arm_ws/src/pymoveit2" ]; then \
+      echo "[INFO] Cloning pymoveit2 (humble branch) ..." && \
+      git clone -b humble --depth 1 https://github.com/AndrejOrsula/pymoveit2.git /root/challenge/arm_ws/src/pymoveit2; \
+    else \
+      echo "[INFO] Using vendored pymoveit2 in src/"; \
+    fi
+
+# 4) CLEAN stale caches copied from host (absolute-path mismatch killer)
+RUN rm -rf /root/challenge/arm_ws/build /root/challenge/arm_ws/install /root/challenge/arm_ws/log
+
+# 5) Build workspace inside the image (match your flow: no symlink-install)
+SHELL ["/bin/bash", "-lc"]
+RUN source /opt/ros/${ROS_DISTRO}/setup.bash && \
+    cd /root/challenge/arm_ws && \
+    colcon build
+
+# 6) Entrypoint: auto-source ROS + workspace
+COPY docker/entrypoint.sh /root/entrypoint.sh
+RUN chmod +x /root/entrypoint.sh
+
+ENV ROS_DOMAIN_ID=7
+ENTRYPOINT ["/root/entrypoint.sh"]
+CMD ["/bin/bash"]
